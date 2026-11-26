@@ -1133,6 +1133,7 @@ function setup() {
   SpreadsheetApp.flush();
   migrateStates_();
   buildSummary_();
+  buildStatus_();
 
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty("API_SECRET")) props.setProperty("API_SECRET", Utilities.getUuid().replace(/-/g, ""));
@@ -1522,6 +1523,71 @@ function buildSummary_() {
   sh.getRange(2, 1, rows, 10).setFormulas(formulas);
   sh.setFrozenRows(1);
   sh.getRange(1, 1, 1, 10).setFontWeight("bold").setBackground("#f6ab1e");
+  sh.protect().setWarningOnly(true).setDescription("Se calcula solo. Editá Actividades o Solicitudes.");
+}
+
+// Pestaña "Status-FlashLabs": una fila por FlashLab y horario con cuántos tienen la asistencia confirmada
+// (sólo "Asistencia confirmada", lo mismo que usa la web para mostrar "Cupos completos").
+// Son fórmulas: se actualiza sola cuando cambia Solicitudes o Actividades.
+// Colores: rojo = lleno, amarillo = 75% o más del cupo, verde = hay lugar.
+const STATUS_TAB = "Status-FlashLabs";
+const CASI_LLENO = 0.75;
+
+function buildStatus_() {
+  const ss = ss_();
+  let sh = ss.getSheetByName(STATUS_TAB);
+  if (!sh) sh = ss.insertSheet(STATUS_TAB, 0);
+  sh.clear();
+  sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach((p) => p.remove());
+  const act = table_(TAB.ACT);
+  const sol = table_(TAB.SOL);
+  const L = (t, h) => columnLetter_(t.headers.indexOf(h) + 1);
+  const solId = "Solicitudes!" + L(sol, "Actividad ID") + ":" + L(sol, "Actividad ID");
+  const solEstado = "Solicitudes!" + L(sol, "Estado") + ":" + L(sol, "Estado");
+
+  const titles = ["FlashLab", "Grupo", "Horario", "Confirmados / Capacidad", "Asistencia confirmada",
+    "Capacidad", "Cantidad faltante para completar workshop", "Estado"];
+  const n = titles.length;
+  sh.getRange(1, 1, 1, n).setValues([titles]);
+  const rows = Math.max(act.rows.length, 1) + 20; // margen para actividades nuevas
+  const formulas = [];
+  for (let i = 0; i < rows; i++) {
+    const r = i + 2;
+    const ref = (h) => "Actividades!" + L(act, h) + r;
+    // Sólo actividades con ID y Habilitado = SÍ (las demás quedan vacías)
+    const on = "AND(" + ref("ID") + "<>\"\",OR(UPPER(" + ref("Habilitado") + ")=\"SÍ\",UPPER(" + ref("Habilitado") + ")=\"SI\"))";
+    const show = (expr) => "=IF(" + on + "," + expr + ",\"\")";
+    formulas.push([
+      show(ref("Actividad")),
+      show("\"Grupo \"&" + ref("Grupo")),
+      show(ref("Horario")),
+      show("E" + r + "&\" / \"&F" + r),
+      show("COUNTIFS(" + solId + "," + ref("ID") + "," + solEstado + ",\"" + ESTADO.ASISTENCIA + "\")"),
+      show("N(" + ref("Capacidad") + ")"),
+      show("MAX(0,F" + r + "-E" + r + ")"),
+      show("IF(E" + r + ">=F" + r + ",\"Lleno\",IF(E" + r + ">=F" + r + "*" + CASI_LLENO + ",\"Casi lleno\",\"Hay lugar\"))"),
+    ]);
+  }
+  sh.getRange(2, 1, rows, n).setFormulas(formulas);
+
+  const body = sh.getRange(2, 1, rows, n);
+  const rule = (formula, color) => SpreadsheetApp.newConditionalFormatRule()
+    .whenFormulaSatisfied(formula).setBackground(color).setRanges([body]).build();
+  sh.setConditionalFormatRules([
+    rule("=$H2=\"Lleno\"", "#f4b6b6"),
+    rule("=$H2=\"Casi lleno\"", "#fff2cc"),
+    rule("=$H2=\"Hay lugar\"", "#c6efce"),
+  ]);
+
+  sh.setFrozenRows(1);
+  sh.getRange(1, 1, 1, n).setFontWeight("bold").setBackground("#f6ab1e").setWrap(true);
+  sh.getRange(2, 4, rows, 5).setHorizontalAlignment("center");
+  sh.getRange(2, 4, rows, 1).setFontWeight("bold");
+  sh.setColumnWidth(1, 240);
+  sh.setColumnWidth(3, 120);
+  sh.setColumnWidths(4, 4, 130);
+  sh.setColumnWidth(7, 190);
+  sh.setColumnWidth(8, 110);
   sh.protect().setWarningOnly(true).setDescription("Se calcula solo. Editá Actividades o Solicitudes.");
 }
 

@@ -65,7 +65,8 @@ async function init() {
     // ?actividad= puede ser un grupo ("musica-cine-a", queda preelegido) o la actividad ("musica-cine")
     const rows = data.actividades || [];
     const target = rows.find((a) => a.id === id);
-    const base = target ? baseId(target) : id;
+    // Si el grupo del link está oculto (Habilitado = NO), se ofrecen los otros grupos de la misma actividad
+    const base = baseId(target || { id });
     const todos = rows.filter((a) => baseId(a) === base)
         .sort((a, b) => String(a.grupo).localeCompare(String(b.grupo)));
     if (!todos.length) return showMessage("Esta actividad no está disponible. Elegí otra en la cartelera.");
