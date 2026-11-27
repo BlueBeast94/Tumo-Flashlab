@@ -102,12 +102,20 @@
                 btn.disabled = true;
                 btn.textContent = "Confirmando…";
                 error.hidden = true;
-                const r = await apiCall(null, { action: "confirmar", token });
+                // Margen igual al de la API (30 s): con mucha gente, la planilla puede tardar en dar el turno
+                const r = await apiCall(null, { action: "confirmar", token }, 32000);
                 if (r.status === "ok") return done(info.actividad);
+                // Si la respuesta tardó o falló, puede que igual haya quedado guardada: lo revisamos
+                if (r.status !== "no_disponible" && r.status !== "demasiados_intentos") {
+                    const check = await apiCall({ action: "invitacion", token });
+                    if (check.status === "ok" && check.confirmado) return done(info.actividad);
+                }
                 btn.disabled = false;
                 btn.textContent = "Confirmar";
                 if (r.status === "no_disponible") return message(`La vacante en ${info.actividad} ya no está disponible para confirmar. Si creés que es un error, escribinos a familias.cmd@tumo.ar.`);
-                error.textContent = r.status === "demasiados_intentos" ? "Demasiados intentos. Esperá un minuto y probá de nuevo." : "No pudimos confirmar ahora. Probá de nuevo en un rato.";
+                error.textContent = r.status === "demasiados_intentos" ? "Demasiados intentos. Esperá un minuto y probá de nuevo."
+                    : r.status === "error" ? "No pudimos confirmar tu asistencia. Ya quedó registrado el problema: escribinos a familias.cmd@tumo.ar y lo resolvemos."
+                    : "No pudimos confirmar ahora. Esperá un minuto y probá de nuevo.";
                 error.hidden = false;
             });
 

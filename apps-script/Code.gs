@@ -1000,12 +1000,21 @@ function updateDeadlines() {
   return count;
 }
 
+// Busca la fila del token sin leer toda la pestaña Solicitudes (con muchas filas, leerla entera tarda segundos)
 function byToken_(token) {
   token = String(token || "").trim();
   if (!/^[0-9a-f-]{36}$/i.test(token)) return null;
-  const sol = table_(TAB.SOL);
-  const row = sol.rows.find((s) => String(s["Token"]).trim() === token);
-  return row ? { sol: sol, row: row } : null;
+  const sh = ss_().getSheetByName(TAB.SOL);
+  const lastCol = sh.getLastColumn();
+  const headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map((h) => String(h).trim());
+  const col = headers.indexOf("Token") + 1;
+  if (!col || sh.getLastRow() < 2) return null;
+  const cell = sh.getRange(2, col, sh.getLastRow() - 1, 1).createTextFinder(token).matchEntireCell(true).findNext();
+  if (!cell) return null;
+  const values = sh.getRange(cell.getRow(), 1, 1, lastCol).getValues()[0];
+  const row = { _row: cell.getRow() };
+  headers.forEach((h, j) => { row[h] = values[j]; });
+  return { sol: { sh: sh, headers: headers, rows: [row] }, row: row };
 }
 
 // Lo que muestra confirmar.html antes de tocar "Confirmar" (sin documento ni mail)
@@ -1026,24 +1035,36 @@ function publicInvite_(token) {
 }
 
 function confirmAttendance_(token) {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) return { status: "ocupado" };
+  // Sin el lock de las inscripciones: confirmar sólo toca la fila de esa solicitud, así que no hace falta
+  // esperar a que terminen las inscripciones de otras familias (antes, con mucha gente, se pasaba del tiempo).
+  let row = null;
   try {
     const found = byToken_(token);
     if (!found) return { status: "no_encontrado" };
-    const row = found.row;
+    row = found.row;
     if (row["Estado"] === ESTADO.ASISTENCIA) return { status: "ok", ya: true };
     if (row["Estado"] !== ESTADO.CONFIRMADA) return { status: "no_disponible" };
+    // Primero lo importante: el Estado. Si después falla una columna de ayuda (validación, protección,
+    // columna renombrada), la asistencia igual queda confirmada y el problema queda anotado en Historial.
+    setCells_(found.sol, row, { "Estado": ESTADO.ASISTENCIA });
     const dias = elapsedDays_(row, plazoDias_(config_()));
-    const changes = { "Estado": ESTADO.ASISTENCIA, "Actualizado": new Date() };
-    changes[CONFIRM_COL] = CONFIRMO;
-    changes[TIEMPO_COL] = dias === null ? "Confirmó" : dias === 0 ? "Confirmó el mismo día"
+    const extra = { "Actualizado": new Date() };
+    extra[CONFIRM_COL] = CONFIRMO;
+    extra[TIEMPO_COL] = dias === null ? "Confirmó" : dias === 0 ? "Confirmó el mismo día"
       : "Confirmó a " + (dias === 1 ? "1 día" : "los " + dias + " días");
-    setCells_(found.sol, row, changes);
-    log_(row, ESTADO.CONFIRMADA, ESTADO.ASISTENCIA, "Asistencia confirmada por el interesado (botón del mail)");
+    let aviso = "";
+    Object.keys(extra).forEach((k) => {
+      try { setCells_(found.sol, row, { [k]: extra[k] }); } catch (err) { aviso += " · No se pudo escribir " + k + ": " + err.message; }
+    });
+    try {
+      log_(row, ESTADO.CONFIRMADA, ESTADO.ASISTENCIA, "Asistencia confirmada por el interesado (botón del mail)" + aviso);
+    } catch (err) { console.error("confirmar: Historial", err); }
     return { status: "ok", ya: false };
-  } finally {
-    lock.releaseLock();
+  } catch (err) {
+    // Queda a la vista del equipo en Historial (y en Ejecuciones de Apps Script) para saber qué pasó
+    console.error("confirmar", err);
+    try { if (row) log_(row, row["Estado"], row["Estado"], "ERROR al confirmar desde el mail: " + err.message); } catch (e2) { /* nada más que hacer */ }
+    return { status: "error" };
   }
 }
 
@@ -1059,6 +1080,7 @@ function onOpen() {
     .addItem("Actualizar descripciones y requisitos", "applyCatalog")
     .addItem("Mails: cuota y cola", "showMailQuota")
     .addItem("Reintentar mails pendientes", "retryMailsNow")
+    .addItem("Diagnóstico de velocidad", "diagnoseSpeed")
     .addSeparator()
     .addItem("Configurar / reparar planilla", "setup")
     .addItem("Ver clave de la API", "showSecret")
@@ -1595,6 +1617,32 @@ function columnLetter_(n) {
   let s = "";
   while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
   return s;
+}
+
+// Menú FlashLabs > Diagnóstico de velocidad: tamaño de cada pestaña y cuánto tarda leerla.
+// Sólo cantidades (nada de datos de estudiantes). Sirve para ver qué hace lenta la web.
+function diagnoseSpeed() {
+  const lines = [];
+  let total = 0;
+  const start = Date.now();
+  ss_().getSheets().forEach((sh) => {
+    const t0 = Date.now();
+    const lr = sh.getLastRow(), lc = sh.getLastColumn();
+    if (lr && lc) sh.getRange(1, 1, lr, lc).getValues();
+    const cells = sh.getMaxRows() * sh.getMaxColumns();
+    total += cells;
+    lines.push(sh.getName() + ": " + lr + " filas × " + lc + " columnas con datos · " +
+      sh.getMaxRows() + " × " + sh.getMaxColumns() + " en total · leer: " + (Date.now() - t0) + " ms");
+  });
+  const t1 = Date.now();
+  byToken_("00000000-0000-4000-8000-000000000000");
+  lines.push("", "Buscar un token (botón CONFIRMAR): " + (Date.now() - t1) + " ms");
+  lines.push("Celdas de toda la planilla: " + total.toLocaleString("es-AR") + " (límite de Google: 10.000.000)");
+  lines.push("Tiempo total: " + (Date.now() - start) + " ms");
+  const text = lines.join("\n");
+  console.log(text);
+  try { SpreadsheetApp.getUi().alert("Diagnóstico de velocidad", text, SpreadsheetApp.getUi().ButtonSet.OK); } catch (err) { /* desde el editor */ }
+  return text;
 }
 
 function showSecret() {
