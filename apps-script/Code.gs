@@ -1571,7 +1571,8 @@ function buildStatus_() {
     "Capacidad", "Cantidad faltante para completar workshop", "Estado"];
   const n = titles.length;
   sh.getRange(1, 1, 1, n).setValues([titles]);
-  const rows = Math.max(act.rows.length, 1) + 20; // margen para actividades nuevas
+  // Margen chico para actividades nuevas (abajo va la tabla de lista de espera). Si se agregan más: correr setup.
+  const rows = Math.max(act.rows.length, 1) + 5;
   const formulas = [];
   for (let i = 0; i < rows; i++) {
     const r = i + 2;
@@ -1595,11 +1596,52 @@ function buildStatus_() {
   const body = sh.getRange(2, 1, rows, n);
   const rule = (formula, color) => SpreadsheetApp.newConditionalFormatRule()
     .whenFormulaSatisfied(formula).setBackground(color).setRanges([body]).build();
-  sh.setConditionalFormatRules([
+  const rules = [
     rule("=$H2=\"Lleno\"", "#f4b6b6"),
     rule("=$H2=\"Casi lleno\"", "#fff2cc"),
     rule("=$H2=\"Hay lugar\"", "#c6efce"),
-  ]);
+  ];
+
+  // ---- Abajo: lista de espera (misma fila por FlashLab y horario) ----
+  // Rojo = hay gente esperando y el grupo está lleno; amarillo = hay gente esperando y queda lugar
+  // (el equipo puede pasarlos); verde = nadie en lista de espera.
+  const top = rows + 4; // fila del título de la tabla
+  const nameCol = "Solicitudes!" + L(sol, "Nombre ingresado") + ":" + L(sol, "Nombre ingresado");
+  const waitTitles = ["FlashLab", "Grupo", "Horario", "En lista de espera", "Lugares libres en el grupo",
+    "Estado", "Estudiantes en lista de espera"];
+  const w = waitTitles.length;
+  sh.getRange(top - 1, 1).setValue("LISTA DE ESPERA").setFontWeight("bold");
+  sh.getRange(top, 1, 1, w).setValues([waitTitles]);
+  const waitFormulas = [];
+  for (let i = 0; i < rows; i++) {
+    const r = i + 2; // fila de la misma actividad en Actividades y en la tabla de arriba
+    const x = top + 1 + i;
+    const ref = (h) => "Actividades!" + L(act, h) + r;
+    const on = "AND(" + ref("ID") + "<>\"\",OR(UPPER(" + ref("Habilitado") + ")=\"SÍ\",UPPER(" + ref("Habilitado") + ")=\"SI\"))";
+    const show = (expr) => "=IF(" + on + "," + expr + ",\"\")";
+    waitFormulas.push([
+      "=A" + r,
+      "=B" + r,
+      "=C" + r,
+      show("COUNTIFS(" + solId + "," + ref("ID") + "," + solEstado + ",\"" + ESTADO.ESPERA + "\")"),
+      "=G" + r,
+      show("IF(D" + x + "=0,\"Sin lista de espera\",IF(E" + x + ">0,\"Hay lugar: se pueden pasar\",\"Grupo lleno\"))"),
+      show("IFERROR(TEXTJOIN(\", \",TRUE,FILTER(" + nameCol + "," + solId + "=" + ref("ID") + "," + solEstado + "=\"" + ESTADO.ESPERA + "\")),\"\")"),
+    ]);
+  }
+  sh.getRange(top + 1, 1, rows, w).setFormulas(waitFormulas);
+  const waitBody = sh.getRange(top + 1, 1, rows, w);
+  const waitRule = (formula, color) => SpreadsheetApp.newConditionalFormatRule()
+    .whenFormulaSatisfied(formula).setBackground(color).setRanges([waitBody]).build();
+  rules.push(
+    waitRule("=$F" + (top + 1) + "=\"Grupo lleno\"", "#f4b6b6"),
+    waitRule("=$F" + (top + 1) + "=\"Hay lugar: se pueden pasar\"", "#fff2cc"),
+    waitRule("=$F" + (top + 1) + "=\"Sin lista de espera\"", "#c6efce"));
+  sh.setConditionalFormatRules(rules);
+  sh.getRange(top, 1, 1, w).setFontWeight("bold").setBackground("#f6ab1e").setWrap(true);
+  sh.getRange(top + 1, 4, rows, 2).setHorizontalAlignment("center");
+  sh.getRange(top + 1, 4, rows, 1).setFontWeight("bold");
+  sh.getRange(top + 1, 7, rows, 1).setWrap(true);
 
   sh.setFrozenRows(1);
   sh.getRange(1, 1, 1, n).setFontWeight("bold").setBackground("#f6ab1e").setWrap(true);
@@ -1608,7 +1650,7 @@ function buildStatus_() {
   sh.setColumnWidth(1, 240);
   sh.setColumnWidth(3, 120);
   sh.setColumnWidths(4, 4, 130);
-  sh.setColumnWidth(7, 190);
+  sh.setColumnWidth(7, 280); // también los nombres de la lista de espera
   sh.setColumnWidth(8, 110);
   sh.protect().setWarningOnly(true).setDescription("Se calcula solo. Editá Actividades o Solicitudes.");
 }
