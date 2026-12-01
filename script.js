@@ -303,6 +303,83 @@ async function loadCartelera() {
         return;
     }
     renderCards();
+    showPromo();
+}
+
+// ---------- Pop-up de publicidad ("¡Últimas vacantes!") ----------
+// Aparece en el centro una vez por visita, sólo si el FlashLab todavía acepta solicitudes
+// (si se llena o se cierra, deja de mostrarse solo). Para apagarlo: activo: false.
+// Para verlo de nuevo en la misma pestaña: index.html?promo=1
+const PROMO = { activo: true, id: "juego-cartas", segundos: 1.2 };
+
+const PROMO_ART = `
+    <div class="promo-art" aria-hidden="true">
+        <span class="promo-art__glow"></span>
+        <div class="promo-art__fan">
+            ${[["♥", "red"], ["♠", "ink"], ["★", "blue"], ["♦", "yellow"], ["♣", "purple"]].map(([s, c], i) => `
+                <div class="promo-card${i === 2 ? " promo-card--flip" : ""}" style="--i:${i - 2}">
+                    <div class="promo-card__inner">
+                        <div class="promo-card__face promo-card__face--${c}">
+                            <span class="promo-card__corner">${s}</span>
+                            <span class="promo-card__big">${s}</span>
+                            <span class="promo-card__corner promo-card__corner--end">${s}</span>
+                        </div>
+                        <div class="promo-card__back"></div>
+                    </div>
+                </div>`).join("")}
+        </div>
+        <span class="promo-die promo-die--a"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="promo-die promo-die--b"><i></i><i></i><i></i></span>
+        <span class="promo-pawn promo-pawn--a"></span>
+        <span class="promo-pawn promo-pawn--b"></span>
+        <span class="promo-spark promo-spark--a">✦</span>
+        <span class="promo-spark promo-spark--b">✦</span>
+        <span class="promo-spark promo-spark--c">✦</span>
+    </div>`;
+
+function showPromo() {
+    if (!PROMO.activo) return;
+    const forced = new URLSearchParams(location.search).has("promo");
+    try { if (!forced && sessionStorage.getItem("promo-visto") === PROMO.id) return; } catch (err) { /* sin storage */ }
+    const act = actividades.find((a) => baseId(a) === PROMO.id);
+    if (!act || !["abierta", "espera"].includes(act.estado)) return;
+    // Sólo los horarios donde todavía se puede pedir vacante (sin los completos ni los cerrados)
+    const libres = act.grupos.filter((g) => ["abierta", "espera"].includes(g.estado));
+    const promoAct = {
+        ...act,
+        id: libres.length === 1 ? libres[0].id : act.id, // con un solo horario, el link ya lo preelige
+        horarios: libres.map((g) => g.horario),
+        horariosLlenos: libres.map(() => false),
+    };
+
+    const dlg = document.createElement("dialog");
+    dlg.className = "promo";
+    dlg.setAttribute("aria-labelledby", "promo-title");
+    dlg.innerHTML = `
+        <button type="button" class="promo__close" data-promo-close aria-label="Cerrar">✕</button>
+        ${PROMO_ART}
+        <div class="promo__body">
+            <span class="promo__badge">¡Últimas vacantes!</span>
+            <p class="promo__kicker">FlashLab · diciembre</p>
+            <h2 class="promo__title" id="promo-title">${escapeHtml(act.nombre)}</h2>
+            <p class="promo__text">¡Inventá tu propio juego de mesa! Pensá las reglas, diseñá las cartas y jugalo con tu grupo.</p>
+            <div class="promo__sched">${scheduleHtml(promoAct, "md")}</div>
+            <div class="promo__actions">
+                <a class="btn btn--red" href="${signupUrl(promoAct)}">Quiero mi lugar</a>
+            </div>
+        </div>`;
+    document.body.appendChild(dlg);
+    const close = () => dlg.close();
+    dlg.querySelectorAll("[data-promo-close]").forEach((b) => b.addEventListener("click", close));
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); }); // clic afuera
+    dlg.addEventListener("close", () => {
+        try { sessionStorage.setItem("promo-visto", PROMO.id); } catch (err) { /* sin storage */ }
+        dlg.remove();
+    });
+    setTimeout(() => {
+        if (document.querySelector("dialog[open]")) return; // no tapa otro panel abierto
+        dlg.showModal();
+    }, PROMO.segundos * 1000);
 }
 
 // ---------- Panel de detalle ----------
