@@ -307,10 +307,13 @@ async function loadCartelera() {
 }
 
 // ---------- Pop-up de publicidad ("¡Últimas vacantes!") ----------
-// Aparece en el centro una vez por visita, sólo si el FlashLab todavía acepta solicitudes
-// (si se llena o se cierra, deja de mostrarse solo). Para apagarlo: activo: false.
-// Para verlo de nuevo en la misma pestaña: index.html?promo=1
-const PROMO = { activo: true, id: "juego-cartas", segundos: 1.2 };
+// Aparece en el centro cada vez que se abre la página, sólo si el FlashLab todavía acepta solicitudes
+// (si se llena o se cierra, deja de mostrarse solo). Después de cerrarlo maxCierres veces en esa
+// pestaña, no aparece más en ella (en una pestaña nueva vuelve a empezar). Para apagarlo: activo: false.
+// Para verlo igual (pruebas): index.html?promo=1
+const PROMO = { activo: true, id: "juego-cartas", segundos: 1.2, maxCierres: 3 };
+const PROMO_KEY = () => "promo-cierres:" + PROMO.id;
+const promoCierres = () => { try { return Number(sessionStorage.getItem(PROMO_KEY())) || 0; } catch (err) { return 0; } };
 
 const PROMO_ART = `
     <div class="promo-art" aria-hidden="true">
@@ -340,7 +343,7 @@ const PROMO_ART = `
 function showPromo() {
     if (!PROMO.activo) return;
     const forced = new URLSearchParams(location.search).has("promo");
-    try { if (!forced && sessionStorage.getItem("promo-visto") === PROMO.id) return; } catch (err) { /* sin storage */ }
+    if (!forced && promoCierres() >= PROMO.maxCierres) return;
     const act = actividades.find((a) => baseId(a) === PROMO.id);
     if (!act || !["abierta", "espera"].includes(act.estado)) return;
     // Sólo los horarios donde todavía se puede pedir vacante (sin los completos ni los cerrados)
@@ -373,7 +376,8 @@ function showPromo() {
     dlg.querySelectorAll("[data-promo-close]").forEach((b) => b.addEventListener("click", close));
     dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); }); // clic afuera
     dlg.addEventListener("close", () => {
-        try { sessionStorage.setItem("promo-visto", PROMO.id); } catch (err) { /* sin storage */ }
+        // Cuenta los cierres (X, clic afuera o Esc). Tocar "Quiero mi lugar" no cuenta.
+        try { sessionStorage.setItem(PROMO_KEY(), String(promoCierres() + 1)); } catch (err) { /* sin storage */ }
         dlg.remove();
     });
     setTimeout(() => {
